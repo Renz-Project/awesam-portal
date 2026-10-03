@@ -35,17 +35,15 @@ class TransactionController extends Controller
         $expenses = Expense::where('location_id',$selectedLocation)->whereBetween('date', [$date_from, $date_to])->get();
       
          $transactions = ClientTransaction::where('location_id',$selectedLocation)->whereBetween('date', [$date_from, $date_to])->get();
+         $transactionFilter = function ($query) use ($selectedLocation, $date_from, $date_to) {
+            $query->where('location_id', $selectedLocation)
+                ->whereBetween('date', [$date_from, $date_to]);
+        };
          $transaction_clients = Client::whereHas('locations', function ($query) use ($selectedLocation) {
             $query->where('locations.id', $selectedLocation);
-        })->whereHas('transactions', function ($query)  {
-            $query->where('date', date('Y-m-d'));
-        }
-        
-        )->with([
+        })->whereHas('transactions', $transactionFilter)->with([
         'locations',
-        'transactions' => function ($query) {
-        $query->whereDate('date', date('Y-m-d'));
-        }
+        'transactions' => $transactionFilter,
         ])->get();
             $products = Product::select('id', 'product_name', 'unit_price')->get();
          return view('transactions.index',
