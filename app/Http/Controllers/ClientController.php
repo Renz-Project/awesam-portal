@@ -112,8 +112,15 @@ class ClientController extends Controller
         
         $attachment = ClientAttachment::findOrFail($id);
         $filePath = $attachment->file;
-        // Also find local copies of older records containing an S3 object key.
-        foreach ([$filePath, 'uploads/' . $filePath] as $localPath) {
+        // Legacy transaction uploads store /attachments/filename in this column.
+        $relativePath = ltrim(str_replace('\\', '/', $filePath), '/');
+        $localPaths = array_unique([
+            $relativePath,
+            'uploads/' . $relativePath,
+            'attachments/' . basename($relativePath),
+        ]);
+
+        foreach ($localPaths as $localPath) {
             if (preg_match('#^(uploads/client-attachments/|client-attachments/|attachments/)[^/\\\\]+$#', $localPath)
                 && is_file(public_path($localPath))) {
                 return redirect(url($localPath));
@@ -121,7 +128,8 @@ class ClientController extends Controller
         }
 
         // Local attachments must not depend on an available S3 connection.
-        if (strpos($filePath, 'uploads/client-attachments/') === 0) {
+        if (strpos($relativePath, 'uploads/client-attachments/') === 0
+            || strpos($relativePath, 'attachments/') === 0) {
             return $this->documentErrorResponse($attachment, 404);
         }
 

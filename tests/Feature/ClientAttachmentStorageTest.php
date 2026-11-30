@@ -163,4 +163,29 @@ class ClientAttachmentStorageTest extends TestCase
         $this->assertStringContainsString('Document not found', $response->getContent());
         $this->assertStringNotContainsString('AWS storage is currently unavailable', $response->getContent());
     }
+
+    /** @dataProvider legacyAttachmentPaths */
+    public function test_stored_filename_is_checked_in_public_attachments_before_aws($storedPath)
+    {
+        $attachment = Mockery::mock('alias:App\ClientAttachment');
+        $attachment->shouldReceive('findOrFail')->with(1)->andReturn((object) [
+            'file' => $storedPath,
+        ]);
+        mkdir(public_path('attachments'), 0777, true);
+        file_put_contents(public_path('attachments/123_treatment plan.pdf'), 'document');
+        Storage::shouldReceive('disk')->never();
+
+        $response = (new ClientController)->viewAttachment(new Request, 1);
+        $this->assertEquals(url('attachments/123_treatment plan.pdf'), $response->getTargetUrl());
+    }
+
+    public function legacyAttachmentPaths()
+    {
+        return [
+            ['/attachments/123_treatment plan.pdf'],
+            ['attachments/123_treatment plan.pdf'],
+            ['client-attachments/123_treatment plan.pdf'],
+            ['123_treatment plan.pdf'],
+        ];
+    }
 }
