@@ -1,0 +1,111 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\ClientController;
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Mockery;
+use RealRashid\SweetAlert\Facades\Alert;
+use Tests\TestCase;
+
+/**
+ * @runTestsInSeparateProcesses
+ * @preserveGlobalState disabled
+ */
+class ClientAttachmentStorageTest extends TestCase
+{
+    private $publicDirectory;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->publicDirectory = sys_get_temp_dir() . '/client-uploads-' . uniqid();
+        $this->app->instance('path.public', $this->publicDirectory);
+    }
+
+    protected function tearDown(): void
+    {
+        (new \Illuminate\Filesystem\Filesystem)->deleteDirectory($this->publicDirectory);
+        parent::tearDown();
+    }
+
+    /** @dataProvider uploadResults */
+    public function test_upload_uses_public_storage_only_when_s3_fails($result)
+    {
+        $attachment = Mockery::mock('overload:App\ClientAttachment');
+        $attachment->shouldReceive('save')->once()->andReturn(true);
+
+        $s3 = Mockery::mock();
+        $expectation = $s3->shouldReceive('put')->once()->with('client-attachments', Mockery::type(UploadedFile::class));
+        if ($result === 'exception') {
+            $expectation->andThrow(new \RuntimeException('S3 unavailable'));
+        } else {
+            $expectation->andReturn($result);
+        }
+        Storage::shouldReceive('disk')->with('s3')->once()->andReturn($s3);
+
+        if ($result !== 'client-attachments/s3.pdf') {
+            Log::shouldReceive('warning')->once();
+        }
+
+        Alert::shouldReceive('success')->once()->andReturnSelf();
+        Alert::shouldReceive('persistent')->once();
+
+        $request = Request::create('/upload/1', 'POST', [], [], [
+            'file' => UploadedFile::fake()->create('document.pdf', 1),
+        ]);
+
+        $response = (new ClientController)->upload($request, 1);
+        $this->assertEquals(302, $response->getStatusCode());
+        $files = glob($this->publicDirectory . '/uploads/client-attachments/*') ?: [];
+        $this->assertCount($result === 'client-attachments/s3.pdf' ? 0 : 1, $files);
+    }
+
+    public function uploadResults()
+    {
+        return [['exception'], [false], ['client-attachments/s3.pdf']];
+    }
+
+    public function test_failed_public_write_does_not_save_an_attachment()
+    {
+        $attachment = Mockery::mock('overload:App\ClientAttachment');
+        $attachment->shouldNotReceive('save');
+        $disk = Mockery::mock();
+        $disk->shouldReceive('put')->once()->andReturn(false);
+        Storage::shouldReceive('disk')->with('s3')->once()->andReturn($disk);
+        Log::shouldReceive('warning')->once();
+
+        mkdir($this->publicDirectory, 0777, true);
+        file_put_contents($this->publicDirectory . '/uploads', 'Blocks directory creation');
+
+        $request = Request::create('/upload/1', 'POST', [], [], [
+            'file' => UploadedFile::fake()->create('document.pdf', 1),
+        ]);
+
+        try {
+            (new ClientController)->upload($request, 1);
+            $this->fail('The upload should fail when neither disk stores the file.');
+        } catch (\Symfony\Component\HttpFoundation\File\Exception\FileException $exception) {
+            $this->assertNotEmpty($exception->getMessage());
+        }
+    }
+
+    public function test_public_attachment_is_served_without_contacting_s3()
+    {
+        $attachment = Mockery::mock('alias:App\ClientAttachment');
+        $attachment->shouldReceive('findOrFail')->with(1)->andReturn((object) [
+            'file' => 'uploads/client-attachments/local.pdf',
+        ]);
+        mkdir(public_path('uploads/client-attachments'), 0777, true);
+        file_put_contents(public_path('uploads/client-attachments/local.pdf'), 'document');
+        Storage::shouldReceive('disk')->never();
+
+        $response = (new ClientController)->viewAttachment(new Request, 1);
+        $this->assertEquals(url('uploads/client-attachments/local.pdf'), $response->getTargetUrl());
+    }
+}

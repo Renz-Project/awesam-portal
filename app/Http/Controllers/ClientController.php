@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use RealRashid\SweetAlert\Facades\Alert;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 
@@ -111,9 +112,13 @@ class ClientController extends Controller
         
         $attachment = ClientAttachment::findOrFail($id);
         $filePath = $attachment->file;
-        // dd($filePath);
-        // If using S3, generate a temporary URL
-        
+        // Local attachments must not depend on an available S3 connection.
+        if (strpos($filePath, 'uploads/client-attachments/') === 0) {
+            abort_unless(is_file(public_path($filePath)), 404, 'File not found');
+
+            return redirect(url($filePath));
+        }
+
         if (Storage::disk('s3')->exists($filePath)) {
             $url = Storage::disk('s3')->temporaryUrl($filePath, now()->addMinutes(5));
             return redirect($url);
@@ -156,13 +161,30 @@ class ClientController extends Controller
     }
     public function upload(Request $request,$id)
     {
-        // dd($request->all());
+        $request->validate(['file' => 'required|file']);
 
         $client = new ClientAttachment;
         $client->client_id = $id;
 
         $file = $request->file('file');
-        $path = Storage::disk('s3')->put('client-attachments', $file);
+        try {
+            $path = Storage::disk('s3')->put('client-attachments', $file);
+        } catch (\Exception $exception) {
+            $path = false;
+        }
+
+        if (!$path) {
+            Log::warning('S3 attachment upload failed; using the public uploads directory.', [
+                'client_id' => $id,
+            ]);
+
+            $directory = 'uploads/client-attachments';
+            // Keep an opaque filename and avoid executable upload extensions.
+            $filename = bin2hex(random_bytes(20)) . '.' . ($file->guessExtension() ?: 'bin');
+            $file->move(public_path($directory), $filename);
+            $path = $directory . '/' . $filename;
+        }
+
         $file_name = $path;
         $client->document_name = $file->getClientOriginalName();
         $client->file = $file_name;
