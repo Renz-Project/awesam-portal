@@ -39,13 +39,17 @@
             @if($documentName)
                 <p class="document">{{ $documentName }}</p>
             @endif
-            <p>AWS storage is currently unavailable, and this document has no local copy. Please try again later.</p>
+            @if($status === 404)
+                <p>We couldn’t find this document. Please return to the client and upload the file again if you have a copy.</p>
+            @else
+                <p>AWS storage is currently unavailable, and this document has no local copy. Please try again later.</p>
+            @endif
             <div class="actions">
                 <a class="primary" href="{{ url('view-attachment/' . $attachmentId) }}">Try again</a>
                 <a href="{{ url('client/' . $clientId) }}">Back to client</a>
             </div>
         </section>
     </main>
-    <footer>Document service temporarily unavailable &middot; Error 503</footer>
+    <footer>{{ $status === 404 ? 'Document not found' : 'Document service temporarily unavailable' }} &middot; Error {{ $status }}</footer>
 </body>
 </html>

@@ -122,28 +122,34 @@ class ClientController extends Controller
 
         // Local attachments must not depend on an available S3 connection.
         if (strpos($filePath, 'uploads/client-attachments/') === 0) {
-            abort_unless(is_file(public_path($filePath)), 404, 'File not found');
-
-            return redirect(url($filePath));
+            return $this->documentErrorResponse($attachment, 404);
         }
 
         try {
-            if (Storage::disk('s3')->exists($filePath)) {
-                $url = Storage::disk('s3')->temporaryUrl($filePath, now()->addMinutes(5));
+            $disk = Storage::disk('s3');
+            // The older SDK's exists() hides credential errors as missing files.
+            // Adapter metadata preserves AWS failures while returning false for 404.
+            if ($disk->getDriver()->getAdapter()->getMetadata($filePath)) {
+                $url = $disk->temporaryUrl($filePath, now()->addMinutes(5));
                 return redirect($url);
             }
         } catch (\Exception $exception) {
             Log::warning('S3 attachment viewing failed.', ['attachment_id' => $id]);
 
-            return response()->view('errors.document-unavailable', [
-                'documentName' => $attachment->document_name,
-                'clientId' => $attachment->client_id,
-                'attachmentId' => $attachment->id,
-            ], 503);
+            return $this->documentErrorResponse($attachment, 503);
         }
 
-        // If the file does not exist, return a 404 error
-        abort(404, 'File not found');
+        return $this->documentErrorResponse($attachment, 404);
+    }
+
+    private function documentErrorResponse($attachment, $status)
+    {
+        return response()->view('errors.document-unavailable', [
+            'documentName' => $attachment->document_name,
+            'clientId' => $attachment->client_id,
+            'attachmentId' => $attachment->id,
+            'status' => $status,
+        ], $status);
     }
     public function destroyAttachment($id)
     {

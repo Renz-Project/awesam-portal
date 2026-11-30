@@ -119,7 +119,7 @@ class ClientAttachmentStorageTest extends TestCase
             'id' => 1,
         ]);
         $s3 = Mockery::mock();
-        $s3->shouldReceive('exists')->once()->andThrow(new \RuntimeException('InvalidAccessKeyId'));
+        $s3->shouldReceive('getDriver->getAdapter->getMetadata')->once()->andThrow(new \RuntimeException('InvalidAccessKeyId'));
         Storage::shouldReceive('disk')->with('s3')->once()->andReturn($s3);
         Log::shouldReceive('warning')->once();
 
@@ -143,5 +143,24 @@ class ClientAttachmentStorageTest extends TestCase
 
         $response = (new ClientController)->viewAttachment(new Request, 1);
         $this->assertEquals(url('uploads/client-attachments/local.pdf'), $response->getTargetUrl());
+    }
+
+    public function test_missing_s3_file_uses_the_styled_404_page()
+    {
+        $attachment = Mockery::mock('alias:App\ClientAttachment');
+        $attachment->shouldReceive('findOrFail')->with(1)->andReturn((object) [
+            'file' => 'client-attachments/missing.pdf',
+            'document_name' => 'Missing.pdf',
+            'client_id' => 12,
+            'id' => 1,
+        ]);
+        $s3 = Mockery::mock();
+        $s3->shouldReceive('getDriver->getAdapter->getMetadata')->once()->andReturn(false);
+        Storage::shouldReceive('disk')->with('s3')->once()->andReturn($s3);
+
+        $response = (new ClientController)->viewAttachment(new Request, 1);
+        $this->assertEquals(404, $response->getStatusCode());
+        $this->assertStringContainsString('Document not found', $response->getContent());
+        $this->assertStringNotContainsString('AWS storage is currently unavailable', $response->getContent());
     }
 }
