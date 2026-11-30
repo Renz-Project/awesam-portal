@@ -108,4 +108,40 @@ class ClientAttachmentStorageTest extends TestCase
         $response = (new ClientController)->viewAttachment(new Request, 1);
         $this->assertEquals(url('uploads/client-attachments/local.pdf'), $response->getTargetUrl());
     }
+
+    public function test_aws_view_failure_returns_a_readable_unavailable_message()
+    {
+        $attachment = Mockery::mock('alias:App\ClientAttachment');
+        $attachment->shouldReceive('findOrFail')->with(1)->andReturn((object) [
+            'file' => 'client-attachments/remote.pdf',
+            'document_name' => 'Treatment <plan>.pdf',
+            'client_id' => 12,
+            'id' => 1,
+        ]);
+        $s3 = Mockery::mock();
+        $s3->shouldReceive('exists')->once()->andThrow(new \RuntimeException('InvalidAccessKeyId'));
+        Storage::shouldReceive('disk')->with('s3')->once()->andReturn($s3);
+        Log::shouldReceive('warning')->once();
+
+        $response = (new ClientController)->viewAttachment(new Request, 1);
+        $this->assertEquals(503, $response->getStatusCode());
+        $this->assertStringContainsString('AWS storage is currently unavailable', $response->getContent());
+        $this->assertStringContainsString('Treatment &lt;plan&gt;.pdf', $response->getContent());
+        $this->assertStringContainsString(url('client/12'), $response->getContent());
+        $this->assertStringContainsString(url('view-attachment/1'), $response->getContent());
+    }
+
+    public function test_older_s3_record_uses_a_local_copy_first()
+    {
+        $attachment = Mockery::mock('alias:App\ClientAttachment');
+        $attachment->shouldReceive('findOrFail')->with(1)->andReturn((object) [
+            'file' => 'client-attachments/local.pdf',
+        ]);
+        mkdir(public_path('uploads/client-attachments'), 0777, true);
+        file_put_contents(public_path('uploads/client-attachments/local.pdf'), 'document');
+        Storage::shouldReceive('disk')->never();
+
+        $response = (new ClientController)->viewAttachment(new Request, 1);
+        $this->assertEquals(url('uploads/client-attachments/local.pdf'), $response->getTargetUrl());
+    }
 }

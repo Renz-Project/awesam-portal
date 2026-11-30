@@ -112,6 +112,14 @@ class ClientController extends Controller
         
         $attachment = ClientAttachment::findOrFail($id);
         $filePath = $attachment->file;
+        // Also find local copies of older records containing an S3 object key.
+        foreach ([$filePath, 'uploads/' . $filePath] as $localPath) {
+            if (preg_match('#^(uploads/client-attachments/|client-attachments/|attachments/)[^/\\\\]+$#', $localPath)
+                && is_file(public_path($localPath))) {
+                return redirect(url($localPath));
+            }
+        }
+
         // Local attachments must not depend on an available S3 connection.
         if (strpos($filePath, 'uploads/client-attachments/') === 0) {
             abort_unless(is_file(public_path($filePath)), 404, 'File not found');
@@ -119,13 +127,19 @@ class ClientController extends Controller
             return redirect(url($filePath));
         }
 
-        if (Storage::disk('s3')->exists($filePath)) {
-            $url = Storage::disk('s3')->temporaryUrl($filePath, now()->addMinutes(5));
-            return redirect($url);
-        }
-        else
-        {
-            return redirect(url($filePath));
+        try {
+            if (Storage::disk('s3')->exists($filePath)) {
+                $url = Storage::disk('s3')->temporaryUrl($filePath, now()->addMinutes(5));
+                return redirect($url);
+            }
+        } catch (\Exception $exception) {
+            Log::warning('S3 attachment viewing failed.', ['attachment_id' => $id]);
+
+            return response()->view('errors.document-unavailable', [
+                'documentName' => $attachment->document_name,
+                'clientId' => $attachment->client_id,
+                'attachmentId' => $attachment->id,
+            ], 503);
         }
 
         // If the file does not exist, return a 404 error
